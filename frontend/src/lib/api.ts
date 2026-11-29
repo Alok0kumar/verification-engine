@@ -1,3 +1,5 @@
+import { supabase } from './supabase';
+
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:4000';
 
 export interface Participant {
@@ -23,6 +25,7 @@ export interface EventDetails {
   event_date: string;
   venue: string;
   is_active: boolean;
+  checkin_closes_at?: string | null;
 }
 
 export interface CheckinResult {
@@ -62,11 +65,76 @@ export interface CheckinLog {
   reason?: string;
 }
 
+export interface VolunteerStaff {
+  id: string;
+  user_id: string;
+  name: string;
+  email: string;
+  role: 'admin' | 'volunteer';
+  is_active: boolean;
+  created_at?: string;
+  scan_count?: number;
+}
+
+/**
+ * Attaches verified Supabase session Bearer token to all backend requests
+ */
+async function getAuthHeaders(): Promise<HeadersInit> {
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json'
+  };
+
+  if (supabase) {
+    const { data: { session } } = await supabase.auth.getSession();
+    if (session?.access_token) {
+      headers['Authorization'] = `Bearer ${session.access_token}`;
+      return headers;
+    }
+  }
+
+  // Fallback demo token
+  const saved = localStorage.getItem('entry_engine_user');
+  if (saved) {
+    try {
+      const u = JSON.parse(saved);
+      if (u.role) {
+        headers['x-demo-role'] = u.role;
+      }
+    } catch (e) {}
+  }
+
+  return headers;
+}
+
 export const api = {
   async getEvents(): Promise<EventDetails[]> {
     const res = await fetch(`${API_BASE_URL}/api/events`);
     const data = await res.json();
     return data.data || [];
+  },
+
+  async createEvent(eventData: { name: string; event_date: string; venue: string; is_active?: boolean }): Promise<{ success: boolean; data?: EventDetails; error?: string }> {
+    const headers = await getAuthHeaders();
+    const res = await fetch(`${API_BASE_URL}/api/events`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(eventData)
+    });
+    return res.json();
+  },
+
+  async updateEventStatus(
+    eventId: string,
+    params: { is_active?: boolean; is_ended?: boolean; action?: 'open' | 'close' | 'end' } | boolean
+  ): Promise<{ success: boolean; data?: EventDetails; error?: string }> {
+    const headers = await getAuthHeaders();
+    const payload = typeof params === 'boolean' ? { is_active: params } : params;
+    const res = await fetch(`${API_BASE_URL}/api/events/${eventId}/status`, {
+      method: 'PATCH',
+      headers,
+      body: JSON.stringify(payload)
+    });
+    return res.json();
   },
 
   async getParticipants(eventId: string, search?: string): Promise<Participant[]> {
@@ -77,43 +145,96 @@ export const api = {
     return data.data || [];
   },
 
+  async registerParticipant(
+    eventId: string,
+    participant: { name: string; email: string; phone?: string; college?: string; registration_id?: string }
+  ): Promise<{ success: boolean; data?: Participant; pdf_url?: string; error?: string }> {
+    const headers = await getAuthHeaders();
+    const res = await fetch(`${API_BASE_URL}/api/events/${eventId}/participants`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(participant)
+    });
+    return res.json();
+  },
+
   async importParticipants(eventId: string, participants: any[]) {
+    const headers = await getAuthHeaders();
     const res = await fetch(`${API_BASE_URL}/api/events/${eventId}/participants/import`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers,
       body: JSON.stringify({ participants })
     });
     return res.json();
   },
 
   async generateTickets(eventId: string) {
+    const headers = await getAuthHeaders();
     const res = await fetch(`${API_BASE_URL}/api/events/${eventId}/tickets/generate`, {
-      method: 'POST'
+      method: 'POST',
+      headers
     });
     return res.json();
   },
 
   async dispatchEmails(eventId: string) {
+    const headers = await getAuthHeaders();
     const res = await fetch(`${API_BASE_URL}/api/events/${eventId}/tickets/dispatch`, {
-      method: 'POST'
+      method: 'POST',
+      headers
     });
     return res.json();
   },
 
   async scanQR(eventId: string, token: string, volunteerName: string = 'Gate Volunteer 1'): Promise<CheckinResult> {
+    const headers = await getAuthHeaders();
     const res = await fetch(`${API_BASE_URL}/api/events/${eventId}/check-ins/qr`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers,
       body: JSON.stringify({ token, volunteerName })
     });
     return res.json();
   },
 
   async manualCheckin(eventId: string, participantId: string, reason: string, volunteerName = 'Gate Volunteer 1'): Promise<CheckinResult> {
+    const headers = await getAuthHeaders();
     const res = await fetch(`${API_BASE_URL}/api/events/${eventId}/check-ins/manual`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers,
       body: JSON.stringify({ participantId, reason, volunteerName })
+    });
+    return res.json();
+  },
+
+  async getVolunteers(eventId: string): Promise<VolunteerStaff[]> {
+    const headers = await getAuthHeaders();
+    const res = await fetch(`${API_BASE_URL}/api/events/${eventId}/volunteers`, { headers });
+    const data = await res.json();
+    return data.data || [];
+  },
+
+  async getMe(): Promise<{ success: boolean; user?: { id: string; email: string; role: 'admin' | 'volunteer'; isActive: boolean; eventId?: string } }> {
+    const headers = await getAuthHeaders();
+    const res = await fetch(`${API_BASE_URL}/api/auth/me`, { headers });
+    return res.json();
+  },
+
+  async createVolunteer(eventId: string, volunteer: { name: string; email: string; password?: string }) {
+    const headers = await getAuthHeaders();
+    const res = await fetch(`${API_BASE_URL}/api/events/${eventId}/volunteers`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(volunteer)
+    });
+    return res.json();
+  },
+
+  async updateVolunteerStatus(eventId: string, volunteerId: string, isActive: boolean): Promise<{ success: boolean; data?: VolunteerStaff; error?: string }> {
+    const headers = await getAuthHeaders();
+    const res = await fetch(`${API_BASE_URL}/api/events/${eventId}/volunteers/${volunteerId}/status`, {
+      method: 'PATCH',
+      headers,
+      body: JSON.stringify({ is_active: isActive })
     });
     return res.json();
   },

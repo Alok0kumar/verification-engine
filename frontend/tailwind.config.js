@@ -7,30 +7,20 @@ export default {
   theme: {
     extend: {
       colors: {
-        background: '#040406',
-        surface: {
-          DEFAULT: '#0a0a0f',
-          elevated: '#121218',
-          border: '#1f1f28'
-        },
         brand: {
-          red: '#ff1f3d',
-          'red-hover': '#e01431',
-          'red-dark': '#8a0a19',
-          'red-glow': 'rgba(255, 31, 61, 0.25)',
+          red: '#dc2626',
+          'red-hover': '#b91c1c',
+          'red-light': '#fef2f2',
+          'red-border': '#fecaca',
         }
       },
       fontFamily: {
         sans: ['Plus Jakarta Sans', 'Inter', 'system-ui', 'sans-serif'],
       },
       boxShadow: {
-        'brand-glow': '0 0 25px -3px rgba(255, 31, 61, 0.45)',
-        'brand-glow-lg': '0 0 45px -5px rgba(255, 31, 61, 0.55)',
-        'card-dark': '0 8px 32px 0 rgba(0, 0, 0, 0.7)',
-      },
-      backgroundImage: {
-        'red-gradient': 'linear-gradient(135deg, #ff1f3d 0%, #b91c1c 100%)',
-        'radial-glow': 'radial-gradient(circle at 50% 30%, rgba(255, 31, 61, 0.15) 0%, transparent 70%)',
+        'sm': '0 1px 2px 0 rgba(0, 0, 0, 0.05)',
+        'card': '0 1px 3px 0 rgba(0, 0, 0, 0.08), 0 1px 2px -1px rgba(0, 0, 0, 0.08)',
+        'modal': '0 20px 25px -5px rgba(0, 0, 0, 0.1), 0 8px 10px -6px rgba(0, 0, 0, 0.1)',
       }
     },
   },

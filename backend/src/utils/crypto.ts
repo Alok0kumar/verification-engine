@@ -1,11 +1,21 @@
 import crypto from 'node:crypto';
 
+const SECRET_KEY = process.env.TICKET_SECRET || 'ecell-niet-qr-crypto-secret-key-2026';
+
 /**
- * Generates an unguessable 32-byte cryptographically secure random token (base64url format).
- * Never store this raw token directly in database.
+ * Generates an unguessable cryptographically signed token for an event pass.
+ * If eventId and registrationId are provided, creates a deterministic HMAC-SHA256 signature
+ * so the raw token can be accurately verified across all server states.
  */
-export function generateTicketToken(): string {
-  return crypto.randomBytes(32).toString('base64url');
+export function generateTicketToken(eventId?: string, registrationId?: string): string {
+  if (eventId && registrationId) {
+    const rawSig = crypto
+      .createHmac('sha256', SECRET_KEY)
+      .update(`ECN_PASS:${eventId.trim()}:${registrationId.trim().toUpperCase()}`)
+      .digest('base64url');
+    return `ECN1_${rawSig}`;
+  }
+  return `ECN1_${crypto.randomBytes(32).toString('base64url')}`;
 }
 
 /**

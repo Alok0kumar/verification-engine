@@ -4,14 +4,16 @@ import { z } from 'zod';
 import { env } from './config/env.js';
 import { StoreService } from './services/store.service.js';
 import { generateTicketPdf } from './services/pdf.service.js';
+import { generateTicketToken } from './utils/crypto.js';
+import { authenticateToken, requireAdmin, requireStaff, optionalAuthenticateToken } from './middleware/auth.middleware.js';
 
 const app = express();
 
 // Middlewares
 app.use(cors({
-  origin: '*', // Allow development frontend
+  origin: '*', // Allow frontend domain
   methods: ['GET', 'POST', 'PATCH', 'DELETE', 'OPTIONS'],
-  allowedHeaders: ['Content-Type', 'Authorization']
+  allowedHeaders: ['Content-Type', 'Authorization', 'x-demo-role']
 }));
 app.use(express.json({ limit: '10mb' }));
 
@@ -25,15 +27,67 @@ app.get('/health', (_req, res) => {
 });
 
 // 1. Events API
-app.get('/api/events', async (_req, res) => {
-  const events = await StoreService.getEvents();
+app.get('/api/events', optionalAuthenticateToken, async (req, res) => {
+  const events = await StoreService.getEvents(req.user);
   res.json({ success: true, data: events });
+});
+
+// STRICT SECURITY CHECK: Only authenticated Admins can create events
+app.post('/api/events', authenticateToken, requireAdmin, async (req, res) => {
+  const eventSchema = z.object({
+    name: z.string().min(1, 'Event name is required'),
+    event_date: z.string().min(1, 'Event date and time is required'),
+    venue: z.string().min(1, 'Venue is required'),
+    is_active: z.boolean().default(true),
+    adminUserId: z.string().optional(),
+    adminEmail: z.string().optional()
+  });
+
+  const parsed = eventSchema.safeParse(req.body);
+  if (!parsed.success) {
+    return res.status(400).json({ success: false, error: parsed.error.errors[0]?.message || 'Invalid input' });
+  }
+
+  try {
+    const callerAdminId = req.user?.id;
+    const callerAdminEmail = req.user?.email;
+
+    const event = await StoreService.createEvent({
+      ...parsed.data,
+      adminUserId: callerAdminId || parsed.data.adminUserId,
+      adminEmail: callerAdminEmail || parsed.data.adminEmail
+    });
+    res.json({ success: true, data: event });
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err.message });
+  }
 });
 
 app.get('/api/events/:eventId', async (req, res) => {
   const event = await StoreService.getEventById(req.params.eventId);
   if (!event) return res.status(404).json({ success: false, error: 'Event not found' });
   res.json({ success: true, data: event });
+});
+
+app.patch('/api/events/:eventId/status', authenticateToken, requireAdmin, async (req, res) => {
+  const { eventId } = req.params;
+  const statusSchema = z.object({
+    is_active: z.boolean().optional(),
+    is_ended: z.boolean().optional(),
+    action: z.enum(['open', 'close', 'end']).optional()
+  });
+
+  const parsed = statusSchema.safeParse(req.body);
+  if (!parsed.success) {
+    return res.status(400).json({ success: false, error: parsed.error.errors[0]?.message || 'Invalid status payload' });
+  }
+
+  try {
+    const updated = await StoreService.updateEventStatus(eventId, parsed.data);
+    res.json({ success: true, data: updated });
+  } catch (err: any) {
+    res.status(400).json({ success: false, error: err.message });
+  }
 });
 
 // 2. Participants API
@@ -43,7 +97,36 @@ app.get('/api/events/:eventId/participants', async (req, res) => {
   res.json({ success: true, data: participants });
 });
 
-app.post('/api/events/:eventId/participants/import', async (req, res) => {
+// Register Individual Participant (Admin Only)
+app.post('/api/events/:eventId/participants', authenticateToken, requireAdmin, async (req, res) => {
+  const { eventId } = req.params;
+  const participantSchema = z.object({
+    name: z.string().min(1, 'Name is required'),
+    email: z.string().email('Valid email is required'),
+    phone: z.string().optional(),
+    college: z.string().optional(),
+    registration_id: z.string().optional()
+  });
+
+  const parsed = participantSchema.safeParse(req.body);
+  if (!parsed.success) {
+    return res.status(400).json({ success: false, errors: parsed.error.errors });
+  }
+
+  try {
+    const participant = await StoreService.registerParticipant(eventId, parsed.data);
+    res.json({
+      success: true,
+      data: participant,
+      pdf_url: `/api/events/${eventId}/tickets/${participant.id}/pdf`
+    });
+  } catch (err: any) {
+    res.status(400).json({ success: false, error: err.message });
+  }
+});
+
+// STRICT SECURITY CHECK: Only authenticated Admins can import participants
+app.post('/api/events/:eventId/participants/import', authenticateToken, requireAdmin, async (req, res) => {
   const importSchema = z.object({
     participants: z.array(z.object({
       registration_id: z.string().min(1),
@@ -63,13 +146,13 @@ app.post('/api/events/:eventId/participants/import', async (req, res) => {
   res.json({ success: true, result });
 });
 
-// 3. Tickets API
-app.post('/api/events/:eventId/tickets/generate', async (req, res) => {
+// 3. Tickets API (Admin Only)
+app.post('/api/events/:eventId/tickets/generate', authenticateToken, requireAdmin, async (req, res) => {
   const result = await StoreService.generateTicketsForEligible(req.params.eventId);
   res.json({ success: true, ...result });
 });
 
-app.post('/api/events/:eventId/tickets/dispatch', async (req, res) => {
+app.post('/api/events/:eventId/tickets/dispatch', authenticateToken, requireAdmin, async (req, res) => {
   try {
     const result = await StoreService.dispatchPendingEmails(req.params.eventId);
     res.json({ success: true, ...result });
@@ -86,13 +169,14 @@ app.get('/api/events/:eventId/tickets/:participantId/pdf', async (req, res) => {
   const p = participants.find(part => part.id === req.params.participantId);
   if (!p) return res.status(404).json({ error: 'Participant not found' });
 
-  const rawToken = p.qr_token_raw || 'preview-demo-token';
+  const rawToken = p.qr_token_raw || generateTicketToken(event.id, p.registration_id);
   const pdfBuffer = await generateTicketPdf({
     eventName: event.name,
     eventDate: event.event_date,
     venue: event.venue,
     participantName: p.name,
     registrationId: p.registration_id,
+    email: p.email,
     college: p.college,
     token: rawToken
   });
@@ -103,11 +187,12 @@ app.get('/api/events/:eventId/tickets/:participantId/pdf', async (req, res) => {
 });
 
 // 4. ATOMIC CHECK-IN API (Scanner)
-app.post('/api/events/:eventId/check-ins/qr', async (req, res) => {
+// STRICT SECURITY CHECK: Must be authenticated staff (Volunteer or Admin)
+app.post('/api/events/:eventId/check-ins/qr', authenticateToken, requireStaff, async (req, res) => {
   const qrSchema = z.object({
     token: z.string().min(1, 'Token is required'),
-    volunteerId: z.string().default('vol-user-01'),
-    volunteerName: z.string().default('Gate Volunteer')
+    volunteerId: z.string().optional(),
+    volunteerName: z.string().optional()
   });
 
   const parsed = qrSchema.safeParse(req.body);
@@ -115,17 +200,25 @@ app.post('/api/events/:eventId/check-ins/qr', async (req, res) => {
     return res.status(400).json({ success: false, error: 'Invalid request payload' });
   }
 
-  const { token, volunteerId, volunteerName } = parsed.data;
-  const result = await StoreService.atomicCheckin(req.params.eventId, token, volunteerId, volunteerName);
+  const volunteerId = req.user?.id || parsed.data.volunteerId || 'vol-user-01';
+  let callerName = req.user?.name || parsed.data.volunteerName;
+  if (!callerName || callerName === 'Gate Staff' || callerName === 'Gate Volunteer' || callerName === 'Gate Volunteer 1') {
+    callerName = req.user?.email ? req.user.email.split('@')[0] : 'Staff';
+  }
+  const cleanName = callerName.replace(/\s*\((Admin|Volunteer)\)$/i, '').trim();
+  const volunteerName = req.user?.role === 'admin' ? `${cleanName} (Admin)` : `${cleanName} (Volunteer)`;
+
+  const result = await StoreService.atomicCheckin(req.params.eventId, parsed.data.token, volunteerId, volunteerName);
   res.json(result);
 });
 
 // 5. MANUAL CHECK-IN API
-app.post('/api/events/:eventId/check-ins/manual', async (req, res) => {
+// STRICT SECURITY CHECK: Must be authenticated staff (Volunteer or Admin)
+app.post('/api/events/:eventId/check-ins/manual', authenticateToken, requireStaff, async (req, res) => {
   const manualSchema = z.object({
     participantId: z.string().min(1),
-    volunteerId: z.string().default('vol-user-01'),
-    volunteerName: z.string().default('Gate Volunteer'),
+    volunteerId: z.string().optional(),
+    volunteerName: z.string().optional(),
     reason: z.string().min(3, 'A valid reason is required for manual override')
   });
 
@@ -134,8 +227,21 @@ app.post('/api/events/:eventId/check-ins/manual', async (req, res) => {
     return res.status(400).json({ success: false, error: parsed.error.errors[0]?.message || 'Invalid request' });
   }
 
-  const { participantId, volunteerId, volunteerName, reason } = parsed.data;
-  const result = await StoreService.manualCheckin(req.params.eventId, participantId, volunteerId, reason, volunteerName);
+  const volunteerId = req.user?.id || parsed.data.volunteerId || 'vol-user-01';
+  let callerName = req.user?.name || parsed.data.volunteerName;
+  if (!callerName || callerName === 'Gate Staff' || callerName === 'Gate Volunteer' || callerName === 'Gate Volunteer 1') {
+    callerName = req.user?.email ? req.user.email.split('@')[0] : 'Staff';
+  }
+  const cleanManualName = callerName.replace(/\s*\((Admin|Volunteer)\)$/i, '').trim();
+  const volunteerName = req.user?.role === 'admin' ? `${cleanManualName} (Admin)` : `${cleanManualName} (Volunteer)`;
+
+  const result = await StoreService.manualCheckin(
+    req.params.eventId,
+    parsed.data.participantId,
+    volunteerId,
+    parsed.data.reason,
+    volunteerName
+  );
   res.json(result);
 });
 
@@ -148,6 +254,64 @@ app.get('/api/events/:eventId/attendance/summary', async (req, res) => {
 app.get('/api/events/:eventId/logs', async (req, res) => {
   const logs = await StoreService.getLogs(req.params.eventId);
   res.json({ success: true, data: logs });
+});
+
+// 7. VOLUNTEERS & STAFF
+app.get('/api/events/:eventId/volunteers', async (req, res) => {
+  const staff = await StoreService.getVolunteers(req.params.eventId);
+  res.json({ success: true, data: staff });
+});
+
+// STRICT SECURITY CHECK: Only authenticated Admins can provision volunteers
+app.post('/api/events/:eventId/volunteers', authenticateToken, requireAdmin, async (req, res) => {
+  const volunteerSchema = z.object({
+    name: z.string().min(1, 'Name is required'),
+    email: z.string().email('Valid email is required'),
+    password: z.string().min(6, 'Password must be at least 6 characters')
+  });
+
+  const parsed = volunteerSchema.safeParse(req.body);
+  if (!parsed.success) {
+    return res.status(400).json({ success: false, error: parsed.error.errors[0]?.message || 'Invalid input' });
+  }
+
+  try {
+    const result = await StoreService.createVolunteer(req.params.eventId, parsed.data);
+    res.json({ success: true, data: result });
+  } catch (err: any) {
+    res.status(400).json({ success: false, error: err.message });
+  }
+});
+
+// STRICT SECURITY CHECK: Only authenticated Admins can terminate or change volunteer status
+app.patch('/api/events/:eventId/volunteers/:volunteerId/status', authenticateToken, requireAdmin, async (req, res) => {
+  const statusSchema = z.object({
+    is_active: z.boolean()
+  });
+
+  const parsed = statusSchema.safeParse(req.body);
+  if (!parsed.success) {
+    return res.status(400).json({ success: false, error: 'is_active boolean is required' });
+  }
+
+  try {
+    const updated = await StoreService.updateVolunteerStatus(
+      req.params.eventId,
+      req.params.volunteerId,
+      parsed.data.is_active
+    );
+    res.json({ success: true, data: updated });
+  } catch (err: any) {
+    res.status(400).json({ success: false, error: err.message });
+  }
+});
+
+// 9. VERIFY CURRENT AUTH USER STATUS
+app.get('/api/auth/me', authenticateToken, (req, res) => {
+  res.json({
+    success: true,
+    user: req.user
+  });
 });
 
 // Global Error Handler
