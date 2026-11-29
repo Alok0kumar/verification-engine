@@ -65,7 +65,7 @@ export const LoginView: React.FC = () => {
             Sign In
           </h2>
           <p className="text-xs text-slate-500 mb-5">
-            Enter your staff credentials to continue.
+            Enter your credentials to continue.
           </p>
 
           {error && (
@@ -79,7 +79,7 @@ export const LoginView: React.FC = () => {
           <form onSubmit={handleSubmit} className="space-y-3.5">
             <div>
               <label className="block text-xs font-semibold text-slate-700 mb-1">
-                Staff Email Address
+                Email Address
               </label>
               <div className="relative">
                 <Mail className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
@@ -87,7 +87,7 @@ export const LoginView: React.FC = () => {
                   type="email"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
-                  placeholder="admin@ecellniet.co.in or volunteer email"
+                  placeholder="admin@ecellniet.co.in"
                   required
                   className="w-full bg-white border border-slate-300 rounded-lg pl-9 pr-3 py-2 text-xs text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-red-600 focus:ring-1 focus:ring-red-600 transition-colors"
                 />
