@@ -22,7 +22,7 @@ import { EventSelector } from '../components/EventSelector';
 
 export const ScannerView: React.FC = () => {
   const { user, signOut } = useAuth();
-  const { selectedEventId, selectedEvent, refreshEvents } = useEvent();
+  const { selectedEventId, selectedEvent } = useEvent();
   const [activeTab, setActiveTab] = useState<'scan' | 'manual' | 'history'>('scan');
   const [isScanning, setIsScanning] = useState(false);
   const [scanResult, setScanResult] = useState<CheckinResult | null>(null);
@@ -273,13 +273,7 @@ export const ScannerView: React.FC = () => {
     }
   };
 
-  // Live polling for event updates (syncs gate open/closed status in real-time)
-  useEffect(() => {
-    const timer = setInterval(() => {
-      refreshEvents();
-    }, 1500);
-    return () => clearInterval(timer);
-  }, []);
+  // EventContext handles real-time event sync via Supabase Realtime + 8s fallback poll
 
   // Automatically halt camera and sync scanner state when event is closed or ended by admin
   useEffect(() => {

@@ -113,7 +113,11 @@ export const AdminDashboardView: React.FC = () => {
 
   useEffect(() => {
     loadDashboardData();
-    const interval = setInterval(loadDashboardData, 5000);
+    const interval = setInterval(() => {
+      if (!document.hidden) {
+        loadDashboardData();
+      }
+    }, 5000);
     return () => clearInterval(interval);
   }, [selectedEventId]);
 

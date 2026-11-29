@@ -22,8 +22,11 @@ export const EventProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const [events, setEvents] = useState<EventDetails[]>([]);
   const [selectedEvent, setSelectedEventState] = useState<EventDetails | null>(null);
   const [isLoading, setIsLoading] = useState(true);
+  const isRefreshingRef = React.useRef(false);
 
   const refreshEvents = async () => {
+    if (isRefreshingRef.current) return;
+    isRefreshingRef.current = true;
     try {
       const list = await api.getEvents();
 
@@ -67,19 +70,28 @@ export const EventProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     } catch (err) {
       console.error('Failed to load events:', err);
     } finally {
+      isRefreshingRef.current = false;
       setIsLoading(false);
     }
   };
 
   useEffect(() => {
+    if (!user) {
+      setIsLoading(false);
+      return;
+    }
+
     refreshEvents();
 
-    // Fast 1.5s real-time poll to sync admin actions to volunteer side instantaneously
+    // Lightweight 8s fallback poll (only when tab is visible);
+    // Supabase Realtime handles instant sync on admin actions.
     const timer = setInterval(() => {
-      refreshEvents();
-    }, 1500);
+      if (!document.hidden) {
+        refreshEvents();
+      }
+    }, 8000);
 
-    // Also Supabase Realtime subscription if available
+    // Supabase Realtime subscription for instant admin -> volunteer sync
     let channel: any;
     if (supabase) {
       channel = supabase
