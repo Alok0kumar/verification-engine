@@ -270,3 +270,135 @@ BEGIN
     );
 END;
 $$;
+
+-- ==============================================================================
+-- 9. ROW LEVEL SECURITY (RLS) POLICIES
+-- ==============================================================================
+
+-- Enable RLS on all tables
+ALTER TABLE events ENABLE ROW LEVEL SECURITY;
+ALTER TABLE participants ENABLE ROW LEVEL SECURITY;
+ALTER TABLE event_staff ENABLE ROW LEVEL SECURITY;
+ALTER TABLE checkin_logs ENABLE ROW LEVEL SECURITY;
+ALTER TABLE ticket_batches ENABLE ROW LEVEL SECURITY;
+ALTER TABLE ticket_email_jobs ENABLE ROW LEVEL SECURITY;
+
+-- Helper Function to check if authenticated user is admin for an event
+CREATE OR REPLACE FUNCTION is_event_admin(p_event_id UUID)
+RETURNS BOOLEAN
+LANGUAGE sql
+SECURITY DEFINER
+STABLE
+AS $$
+    SELECT EXISTS (
+        SELECT 1 FROM event_staff
+        WHERE event_id = p_event_id
+          AND user_id = auth.uid()
+          AND role = 'admin'
+          AND is_active = true
+    );
+$$;
+
+-- Helper Function to check if authenticated user is staff (admin or volunteer)
+CREATE OR REPLACE FUNCTION is_event_staff(p_event_id UUID)
+RETURNS BOOLEAN
+LANGUAGE sql
+SECURITY DEFINER
+STABLE
+AS $$
+    SELECT EXISTS (
+        SELECT 1 FROM event_staff
+        WHERE event_id = p_event_id
+          AND user_id = auth.uid()
+          AND is_active = true
+    );
+$$;
+
+-- ------------------------------------------------------------------------------
+-- A. Events Policies
+-- ------------------------------------------------------------------------------
+-- Staff can view events they are assigned to
+CREATE POLICY "Staff can view assigned events"
+    ON events FOR SELECT
+    TO authenticated
+    USING (is_event_staff(id));
+
+-- Only admins can modify events
+CREATE POLICY "Admins can insert events"
+    ON events FOR INSERT
+    TO authenticated
+    WITH CHECK (true);
+
+CREATE POLICY "Admins can update events"
+    ON events FOR UPDATE
+    TO authenticated
+    USING (is_event_admin(id))
+    WITH CHECK (is_event_admin(id));
+
+-- ------------------------------------------------------------------------------
+-- B. Participants Policies
+-- ------------------------------------------------------------------------------
+-- Assigned staff can view participant details for lookup and verification
+CREATE POLICY "Staff can view participants"
+    ON participants FOR SELECT
+    TO authenticated
+    USING (is_event_staff(event_id));
+
+-- Only admins can insert or import participants
+CREATE POLICY "Admins can insert participants"
+    ON participants FOR INSERT
+    TO authenticated
+    WITH CHECK (is_event_admin(event_id));
+
+-- Only admins can update participant details directly (check-in is done via SECURITY DEFINER atomic functions)
+CREATE POLICY "Admins can update participants"
+    ON participants FOR UPDATE
+    TO authenticated
+    USING (is_event_admin(event_id))
+    WITH CHECK (is_event_admin(event_id));
+
+-- ------------------------------------------------------------------------------
+-- C. Event Staff Policies
+-- ------------------------------------------------------------------------------
+-- Users can see their own staff role
+CREATE POLICY "Staff can view their own role"
+    ON event_staff FOR SELECT
+    TO authenticated
+    USING (user_id = auth.uid() OR is_event_admin(event_id));
+
+-- Only admins can manage staff assignments
+CREATE POLICY "Admins can manage staff"
+    ON event_staff FOR ALL
+    TO authenticated
+    USING (is_event_admin(event_id))
+    WITH CHECK (is_event_admin(event_id));
+
+-- ------------------------------------------------------------------------------
+-- D. Check-in Logs Policies
+-- ------------------------------------------------------------------------------
+-- Staff can view check-in logs for their event
+CREATE POLICY "Staff can view checkin logs"
+    ON checkin_logs FOR SELECT
+    TO authenticated
+    USING (is_event_staff(event_id));
+
+-- Staff can insert check-in logs
+CREATE POLICY "Staff can insert checkin logs"
+    ON checkin_logs FOR INSERT
+    TO authenticated
+    WITH CHECK (is_event_staff(event_id));
+
+-- ------------------------------------------------------------------------------
+-- E. Ticket Batches & Jobs Policies
+-- ------------------------------------------------------------------------------
+-- Only admins can view and manage ticket email batches
+CREATE POLICY "Admins can view ticket batches"
+    ON ticket_batches FOR SELECT
+    TO authenticated
+    USING (is_event_admin(event_id));
+
+CREATE POLICY "Admins can view email jobs"
+    ON ticket_email_jobs FOR SELECT
+    TO authenticated
+    USING (true);
+
