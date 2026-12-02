@@ -154,10 +154,19 @@ app.post('/api/events/:eventId/tickets/generate', authenticateToken, requireAdmi
 
 app.post('/api/events/:eventId/tickets/dispatch', authenticateToken, requireAdmin, async (req, res) => {
   try {
-    const result = await StoreService.dispatchPendingEmails(req.params.eventId);
+    const result = await StoreService.startBackgroundDispatch(req.params.eventId);
     res.json({ success: true, ...result });
   } catch (err: any) {
     res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+app.post('/api/events/:eventId/participants/:participantId/retry-email', authenticateToken, requireAdmin, async (req, res) => {
+  try {
+    const result = await StoreService.sendSingleParticipantEmail(req.params.eventId, req.params.participantId);
+    res.json({ success: result.success, data: result, error: result.error });
+  } catch (err: any) {
+    res.status(400).json({ success: false, error: err.message });
   }
 });
 

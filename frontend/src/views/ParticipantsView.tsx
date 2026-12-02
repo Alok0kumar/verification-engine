@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Search, Download, Upload, CheckCircle2, Clock, UserPlus, AlertCircle, X } from 'lucide-react';
+import { Search, Download, Upload, CheckCircle2, Clock, UserPlus, AlertCircle, X, RotateCw } from 'lucide-react';
 import { api, Participant } from '../lib/api';
 import { useEvent } from '../context/EventContext';
 
@@ -7,7 +7,24 @@ export const ParticipantsView: React.FC = () => {
   const { selectedEventId, selectedEvent } = useEvent();
   const [participants, setParticipants] = useState<Participant[]>([]);
   const [search, setSearch] = useState('');
-  const [statusFilter, setStatusFilter] = useState<'all' | 'checked_in' | 'pending'>('all');
+  const [statusFilter, setStatusFilter] = useState<'all' | 'checked_in' | 'pending' | 'email_failed'>('all');
+  const [retryingId, setRetryingId] = useState<string | null>(null);
+
+  const handleRetryEmail = async (p: Participant) => {
+    if (!selectedEventId || retryingId) return;
+    setRetryingId(p.id);
+    try {
+      const res = await api.retryParticipantEmail(selectedEventId, p.id);
+      await loadParticipants();
+      if (!res.success) {
+        alert(`Failed to send pass to ${p.email}: ${res.error || 'Unknown error'}`);
+      }
+    } catch (err: any) {
+      alert(`Error resending pass: ${err.message}`);
+    } finally {
+      setRetryingId(null);
+    }
+  };
 
   // Single Participant Registration State
   const [showRegisterModal, setShowRegisterModal] = useState(false);
@@ -167,6 +184,7 @@ export const ParticipantsView: React.FC = () => {
   const filteredParticipants = participants.filter(p => {
     if (statusFilter === 'checked_in') return !!p.checked_in_at;
     if (statusFilter === 'pending') return !p.checked_in_at;
+    if (statusFilter === 'email_failed') return p.ticket_email_status === 'failed';
     return true;
   });
 
@@ -250,6 +268,14 @@ export const ParticipantsView: React.FC = () => {
           >
             Pending ({participants.filter(p => !p.checked_in_at).length})
           </button>
+          <button
+            onClick={() => setStatusFilter('email_failed')}
+            className={`px-3 py-1 rounded-md text-xs font-semibold transition-colors ${
+              statusFilter === 'email_failed' ? 'bg-red-600 text-white shadow-sm' : 'text-red-600 hover:text-red-700'
+            }`}
+          >
+            Email Failed ({participants.filter(p => p.ticket_email_status === 'failed').length})
+          </button>
         </div>
       </div>
 
@@ -297,6 +323,7 @@ export const ParticipantsView: React.FC = () => {
                   </td>
                   <td className="px-6 py-3.5">
                     <span
+                      title={p.ticket_last_error || undefined}
                       className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${
                         p.ticket_email_status === 'accepted' || p.ticket_email_status === 'delivered'
                           ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
@@ -307,17 +334,39 @@ export const ParticipantsView: React.FC = () => {
                     >
                       {p.ticket_email_status}
                     </span>
+                    {p.ticket_email_status === 'failed' && p.ticket_last_error && (
+                      <p
+                        className="text-[10px] text-red-600 mt-1 max-w-[180px] truncate"
+                        title={p.ticket_last_error}
+                      >
+                        {p.ticket_last_error}
+                      </p>
+                    )}
                   </td>
                   <td className="px-6 py-3.5 text-right">
-                    <a
-                      href={api.getPdfUrl(selectedEventId, p.id)}
-                      download={`Ticket-${p.registration_id}.pdf`}
-                      className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 font-medium transition-colors shadow-sm"
-                      title="Download PDF Pass"
-                    >
-                      <Download className="w-3 h-3 text-slate-500" />
-                      <span>PDF Pass</span>
-                    </a>
+                    <div className="inline-flex items-center justify-end gap-2">
+                      {p.ticket_email_status === 'failed' && (
+                        <button
+                          type="button"
+                          onClick={() => handleRetryEmail(p)}
+                          disabled={retryingId === p.id}
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md bg-red-600 hover:bg-red-700 disabled:opacity-60 text-white font-semibold transition-colors shadow-sm"
+                          title={`Resend gate pass to ${p.email}`}
+                        >
+                          <RotateCw className={`w-3 h-3 ${retryingId === p.id ? 'animate-spin' : ''}`} />
+                          <span>{retryingId === p.id ? 'Sending...' : 'Retry'}</span>
+                        </button>
+                      )}
+                      <a
+                        href={api.getPdfUrl(selectedEventId, p.id)}
+                        download={`Ticket-${p.registration_id}.pdf`}
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 font-medium transition-colors shadow-sm"
+                        title="Download PDF Pass"
+                      >
+                        <Download className="w-3 h-3 text-slate-500" />
+                        <span>PDF Pass</span>
+                      </a>
+                    </div>
                   </td>
                 </tr>
               ))}

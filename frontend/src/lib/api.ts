@@ -186,6 +186,15 @@ export const api = {
     return res.json();
   },
 
+  async retryParticipantEmail(eventId: string, participantId: string): Promise<{ success: boolean; error?: string }> {
+    const headers = await getAuthHeaders();
+    const res = await fetch(`${API_BASE_URL}/api/events/${eventId}/participants/${participantId}/retry-email`, {
+      method: 'POST',
+      headers
+    });
+    return res.json();
+  },
+
   async scanQR(eventId: string, token: string, volunteerName: string = 'Gate Volunteer 1'): Promise<CheckinResult> {
     const headers = await getAuthHeaders();
     const res = await fetch(`${API_BASE_URL}/api/events/${eventId}/check-ins/qr`, {

@@ -102,7 +102,14 @@ export const AdminDashboardView: React.FC = () => {
     setIsDispatching(true);
     try {
       const res = await api.dispatchEmails(selectedEventId);
-      alert(`Email dispatch finished! Sent: ${res.sent}, Failed: ${res.failed}`);
+      if (res.started) {
+        alert(
+          `Ticket dispatch started in the background for ${res.pendingCount} participant(s)!\n\n` +
+          `The Email Passes card (delivered / pending / failed) will update automatically every 5 seconds.`
+        );
+      } else {
+        alert(res.message || 'No pending emails to dispatch.');
+      }
       await loadDashboardData();
     } catch (err: any) {
       alert('Error dispatching emails: ' + err.message);

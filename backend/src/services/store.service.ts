@@ -541,13 +541,146 @@ export class StoreService {
   /**
    * Bulk Dispatch Emails with PDF tickets
    */
+  private static activeDispatches = new Set<string>();
+
+  static async startBackgroundDispatch(eventId: string): Promise<{
+    started: boolean;
+    alreadyRunning?: boolean;
+    pendingCount: number;
+    message: string;
+  }> {
+    const event = await this.getEventById(eventId);
+    if (!event) throw new Error('Event not found');
+
+    if (this.activeDispatches.has(eventId)) {
+      return {
+        started: false,
+        alreadyRunning: true,
+        pendingCount: 0,
+        message: 'Email dispatch is already running in the background for this event.'
+      };
+    }
+
+    const allParticipants = await this.getParticipants(eventId);
+    const pending = allParticipants.filter(
+      p => p.registration_status === 'confirmed' &&
+      p.ticket_email_status !== 'delivered' &&
+      p.ticket_email_status !== 'accepted'
+    );
+
+    if (pending.length === 0) {
+      return {
+        started: false,
+        pendingCount: 0,
+        message: 'All confirmed participants have already received their pass.'
+      };
+    }
+
+    this.activeDispatches.add(eventId);
+    this.dispatchPendingEmails(eventId)
+      .then((res) => {
+        console.log(`[Background Dispatch Completed] event=${eventId} total=${res.total} sent=${res.sent} failed=${res.failed}`);
+      })
+      .catch((err) => {
+        console.error(`[Background Dispatch Error] event=${eventId}`, err);
+      })
+      .finally(() => {
+        this.activeDispatches.delete(eventId);
+      });
+
+    return {
+      started: true,
+      pendingCount: pending.length,
+      message: `Dispatch started in the background for ${pending.length} pending participant(s).`
+    };
+  }
+
+  static async sendSingleParticipantEmail(eventId: string, participantId: string): Promise<{
+    success: boolean;
+    status: 'accepted' | 'failed';
+    error?: string;
+  }> {
+    const event = await this.getEventById(eventId);
+    if (!event) throw new Error('Event not found');
+
+    const participants = await this.getParticipants(eventId);
+    const p = participants.find(part => part.id === participantId);
+    if (!p) throw new Error('Participant not found');
+
+    const supabase = getSupabase();
+    const now = new Date().toISOString();
+    const rawToken = p.qr_token_raw || generateTicketToken(eventId, p.registration_id);
+    const tokenHash = p.qr_token_hash || hashTicketToken(rawToken);
+    const issuedAt = p.qr_token_issued_at || now;
+
+    const pdfBuffer = await generateTicketPdf({
+      eventName: event.name,
+      eventDate: event.event_date,
+      venue: event.venue,
+      participantName: p.name,
+      registrationId: p.registration_id,
+      email: p.email,
+      college: p.college,
+      token: rawToken
+    });
+
+    const result = await sendTicketEmail({
+      toEmail: p.email,
+      participantName: p.name,
+      eventName: event.name,
+      eventDate: event.event_date,
+      venue: event.venue,
+      pdfBuffer,
+      registrationId: p.registration_id
+    });
+
+    const attempts = (p.ticket_email_attempts || 0) + 1;
+    const newStatus: 'accepted' | 'failed' = result.success ? 'accepted' : 'failed';
+
+    if (supabase) {
+      await supabase
+        .from('participants')
+        .update({
+          qr_token_hash: tokenHash,
+          qr_token_issued_at: issuedAt,
+          ticket_email_attempts: attempts,
+          ticket_sent_at: now,
+          ticket_email_status: newStatus,
+          ticket_provider_message_id: result.success ? result.messageId : p.ticket_provider_message_id,
+          ticket_last_error: result.success ? null : (result.error || 'Email send failed'),
+          updated_at: now
+        })
+        .eq('id', p.id);
+    }
+
+    p.qr_token_raw = rawToken;
+    p.qr_token_hash = tokenHash;
+    p.qr_token_issued_at = issuedAt;
+    p.ticket_email_attempts = attempts;
+    p.ticket_sent_at = now;
+    p.ticket_email_status = newStatus;
+    if (result.success) {
+      p.ticket_provider_message_id = result.messageId;
+    } else {
+      p.ticket_last_error = result.error;
+    }
+
+    return {
+      success: result.success,
+      status: newStatus,
+      error: result.error
+    };
+  }
+
   static async dispatchPendingEmails(eventId: string) {
     const event = await this.getEventById(eventId);
     if (!event) throw new Error('Event not found');
 
-    const pending = memoryStore.participants.filter(
-      p => p.event_id === eventId && 
-      p.registration_status === 'confirmed' && 
+    const supabase = getSupabase();
+    const allParticipants = await this.getParticipants(eventId);
+
+    const pending = allParticipants.filter(
+      p => p.registration_status === 'confirmed' &&
       p.ticket_email_status !== 'delivered' &&
       p.ticket_email_status !== 'accepted'
     );
@@ -555,15 +688,14 @@ export class StoreService {
     let sent = 0;
     let failed = 0;
 
-    for (const p of pending) {
+    for (let i = 0; i < pending.length; i++) {
+      const p = pending[i];
+      const now = new Date().toISOString();
       try {
-        // Reuse existing token or generate if missing
-        let rawToken = p.qr_token_raw || generateTicketToken();
-        if (!p.qr_token_hash) {
-          p.qr_token_raw = rawToken;
-          p.qr_token_hash = hashTicketToken(rawToken);
-          p.qr_token_issued_at = new Date().toISOString();
-        }
+        // Deterministic token matching PDF download & QR scanner verification
+        const rawToken = p.qr_token_raw || generateTicketToken(eventId, p.registration_id);
+        const tokenHash = p.qr_token_hash || hashTicketToken(rawToken);
+        const issuedAt = p.qr_token_issued_at || now;
 
         const pdfBuffer = await generateTicketPdf({
           eventName: event.name,
@@ -571,6 +703,7 @@ export class StoreService {
           venue: event.venue,
           participantName: p.name,
           registrationId: p.registration_id,
+          email: p.email,
           college: p.college,
           token: rawToken
         });
@@ -585,22 +718,62 @@ export class StoreService {
           registrationId: p.registration_id
         });
 
-        p.ticket_email_attempts += 1;
-        p.ticket_sent_at = new Date().toISOString();
+        const attempts = (p.ticket_email_attempts || 0) + 1;
+        const newStatus = result.success ? 'accepted' : 'failed';
 
+        // Persist delivery status in Supabase
+        if (supabase) {
+          await supabase
+            .from('participants')
+            .update({
+              qr_token_hash: tokenHash,
+              qr_token_issued_at: issuedAt,
+              ticket_email_attempts: attempts,
+              ticket_sent_at: now,
+              ticket_email_status: newStatus,
+              ticket_provider_message_id: result.success ? result.messageId : p.ticket_provider_message_id,
+              ticket_last_error: result.success ? null : (result.error || 'Email send failed'),
+              updated_at: now
+            })
+            .eq('id', p.id);
+        }
+
+        // Sync in-memory record if present
+        p.qr_token_raw = rawToken;
+        p.qr_token_hash = tokenHash;
+        p.qr_token_issued_at = issuedAt;
+        p.ticket_email_attempts = attempts;
+        p.ticket_sent_at = now;
+        p.ticket_email_status = newStatus;
         if (result.success) {
-          p.ticket_email_status = 'accepted';
           p.ticket_provider_message_id = result.messageId;
           sent++;
         } else {
-          p.ticket_email_status = 'failed';
           p.ticket_last_error = result.error;
           failed++;
         }
       } catch (err: any) {
+        const attempts = (p.ticket_email_attempts || 0) + 1;
+        if (supabase) {
+          await supabase
+            .from('participants')
+            .update({
+              ticket_email_attempts: attempts,
+              ticket_email_status: 'failed',
+              ticket_last_error: err.message,
+              updated_at: now
+            })
+            .eq('id', p.id);
+        }
+        p.ticket_email_attempts = attempts;
         p.ticket_email_status = 'failed';
         p.ticket_last_error = err.message;
         failed++;
+      }
+
+      // Gentle 300ms pause between emails to respect SMTP burst limits
+      if (i < pending.length - 1) {
+        await new Promise(resolve => setTimeout(resolve, 300));
       }
     }
 

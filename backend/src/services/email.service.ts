@@ -1,7 +1,24 @@
 import { Resend } from 'resend';
+import nodemailer from 'nodemailer';
 import { env } from '../config/env.js';
 
 const resend = new Resend(env.RESEND_API_KEY);
+
+const smtpTransporter =
+  env.SMTP_HOST && env.SMTP_USER && env.SMTP_PASS
+    ? nodemailer.createTransport({
+        host: env.SMTP_HOST,
+        port: env.SMTP_PORT,
+        secure: env.SMTP_SECURE ? env.SMTP_SECURE === 'true' : env.SMTP_PORT === 465,
+        auth: {
+          user: env.SMTP_USER,
+          pass: env.SMTP_PASS,
+        },
+        pool: true,
+        maxConnections: 3,
+        maxMessages: 100,
+      })
+    : null;
 
 export interface SendTicketEmailOptions {
   toEmail: string;
@@ -36,24 +53,26 @@ export async function sendTicketEmail(options: SendTicketEmailOptions): Promise<
   const safeName = escapeHtml(options.participantName);
   const safeEvent = escapeHtml(options.eventName);
   const safeVenue = escapeHtml(options.venue);
-  const safeDate = escapeHtml(options.eventDate);
   const safeRegId = escapeHtml(options.registrationId);
 
-  // If in mock or development mode with default test key, log and return simulated success
-  if (!env.RESEND_API_KEY || env.RESEND_API_KEY.includes('mock') || env.RESEND_API_KEY === 're_mock_test_key') {
-    console.log(`[Email Simulation] Sent ticket PDF to ${options.toEmail} for ${options.participantName} (${options.registrationId})`);
-    return {
-      success: true,
-      messageId: `sim_${Date.now()}_${Math.random().toString(36).substring(7)}`
-    };
-  }
-
+  let formattedDate = options.eventDate;
   try {
-    const data = await resend.emails.send({
-      from: env.EMAIL_FROM,
-      to: [options.toEmail],
-      subject: `Your Entry Ticket for ${options.eventName} - [${options.registrationId}]`,
-      html: `
+    const d = new Date(options.eventDate);
+    if (!isNaN(d.getTime())) {
+      formattedDate = d.toLocaleDateString('en-US', {
+        weekday: 'short',
+        month: 'short',
+        day: 'numeric',
+        year: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit'
+      });
+    }
+  } catch (e) {}
+  const safeDate = escapeHtml(formattedDate);
+
+  const subject = `Your Entry Ticket for ${options.eventName} - [${options.registrationId}]`;
+  const html = `
         <div style="background-color: #040406; color: #ffffff; padding: 32px 20px; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;">
           <div style="max-width: 540px; margin: 0 auto; background: #0e0e14; border: 1px solid #ff1f3d33; border-radius: 16px; padding: 32px; box-shadow: 0 10px 30px rgba(0,0,0,0.8);">
             
@@ -85,7 +104,53 @@ export async function sendTicketEmail(options: SendTicketEmailOptions): Promise<
             </p>
           </div>
         </div>
-      `,
+      `;
+
+  // 1. Prefer SMTP (e.g. Zoho Mail / ZeptoMail) when configured
+  if (smtpTransporter) {
+    try {
+      const info = await smtpTransporter.sendMail({
+        from: env.EMAIL_FROM || `E-Cell NIET <${env.SMTP_USER}>`,
+        to: options.toEmail,
+        subject,
+        html,
+        attachments: [
+          {
+            filename: `Ticket-${options.registrationId}.pdf`,
+            content: options.pdfBuffer,
+            contentType: 'application/pdf',
+          }
+        ]
+      });
+
+      return {
+        success: true,
+        messageId: info.messageId
+      };
+    } catch (err: any) {
+      return {
+        success: false,
+        error: err.message || 'Unknown SMTP error'
+      };
+    }
+  }
+
+  // 2. If in mock or development mode with default test key, log and return simulated success
+  if (!env.RESEND_API_KEY || env.RESEND_API_KEY.includes('mock') || env.RESEND_API_KEY === 're_mock_test_key') {
+    console.log(`[Email Simulation] Sent ticket PDF to ${options.toEmail} for ${options.participantName} (${options.registrationId})`);
+    return {
+      success: true,
+      messageId: `sim_${Date.now()}_${Math.random().toString(36).substring(7)}`
+    };
+  }
+
+  // 3. Fallback to Resend API
+  try {
+    const data = await resend.emails.send({
+      from: env.EMAIL_FROM,
+      to: [options.toEmail],
+      subject,
+      html,
       attachments: [
         {
           filename: `Ticket-${options.registrationId}.pdf`,
