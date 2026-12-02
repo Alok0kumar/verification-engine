@@ -106,7 +106,55 @@ export async function sendTicketEmail(options: SendTicketEmailOptions): Promise<
         </div>
       `;
 
-  // 1. Prefer SMTP (e.g. Zoho Mail / ZeptoMail) when configured
+  // 1. Prefer Brevo HTTPS API (works on Railway & all cloud hosts where SMTP ports are blocked)
+  if (env.BREVO_API_KEY) {
+    try {
+      const fromMatch = env.EMAIL_FROM.match(/^(?:"?([^"<]*)"?\s*)?<?([^<>]+@[^<>]+)>?$/);
+      const senderName = (fromMatch?.[1] || '').trim() || 'E-Cell NIET';
+      const senderEmail = (fromMatch?.[2] || env.EMAIL_FROM).trim();
+
+      const resp = await fetch('https://api.brevo.com/v3/smtp/email', {
+        method: 'POST',
+        headers: {
+          'api-key': env.BREVO_API_KEY,
+          'content-type': 'application/json',
+          accept: 'application/json',
+        },
+        body: JSON.stringify({
+          sender: { name: senderName, email: senderEmail },
+          to: [{ email: options.toEmail, name: options.participantName }],
+          subject,
+          htmlContent: html,
+          attachment: [
+            {
+              name: `Ticket-${options.registrationId}.pdf`,
+              content: options.pdfBuffer.toString('base64'),
+            },
+          ],
+        }),
+      });
+
+      const data: any = await resp.json().catch(() => ({}));
+      if (!resp.ok) {
+        return {
+          success: false,
+          error: data?.message || `Brevo API error (${resp.status})`,
+        };
+      }
+
+      return {
+        success: true,
+        messageId: data?.messageId,
+      };
+    } catch (err: any) {
+      return {
+        success: false,
+        error: err.message || 'Unknown Brevo API error',
+      };
+    }
+  }
+
+  // 2. Fallback to SMTP (local dev / hosts that allow outbound SMTP ports)
   if (smtpTransporter) {
     try {
       const info = await smtpTransporter.sendMail({
