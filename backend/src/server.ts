@@ -26,6 +26,17 @@ app.get('/health', (_req, res) => {
   });
 });
 
+// Brevo Transactional Email Webhook (tracks real delivery & hard/soft bounces)
+app.post('/api/webhooks/brevo', async (req, res) => {
+  try {
+    const result = await StoreService.handleBrevoWebhook(req.body);
+    res.status(200).json({ success: true, ...result });
+  } catch (err: any) {
+    console.error('[Brevo Webhook Error]', err.message);
+    res.status(200).json({ success: false, error: err.message });
+  }
+});
+
 // 1. Events API
 app.get('/api/events', optionalAuthenticateToken, async (req, res) => {
   const events = await StoreService.getEvents(req.user);

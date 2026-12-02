@@ -781,6 +781,104 @@ export class StoreService {
   }
 
   /**
+   * Processes Brevo transactional email webhook events (delivered, bounces, invalid_email, blocked, error)
+   * and updates participant email status in Supabase & memoryStore.
+   */
+  static async handleBrevoWebhook(payload: any): Promise<{ processed: number }> {
+    const events = Array.isArray(payload) ? payload : [payload];
+    const supabase = getSupabase();
+    const now = new Date().toISOString();
+    let processed = 0;
+
+    for (const evt of events) {
+      if (!evt || typeof evt !== 'object') continue;
+      const eventType = String(evt.event || '').toLowerCase();
+      const rawEmail = evt.email ? String(evt.email).trim().toLowerCase() : '';
+      const rawMsgId = evt['message-id'] ? String(evt['message-id']).trim() : '';
+      const reason = evt.reason ? String(evt.reason).trim() : '';
+
+      let targetStatus: 'delivered' | 'failed' | null = null;
+      let errorDetail: string | null = null;
+
+      if (eventType === 'delivered') {
+        targetStatus = 'delivered';
+        errorDetail = null;
+      } else if (
+        eventType === 'hard_bounce' ||
+        eventType === 'soft_bounce' ||
+        eventType === 'invalid_email' ||
+        eventType === 'blocked' ||
+        eventType === 'error' ||
+        eventType === 'spam'
+      ) {
+        targetStatus = 'failed';
+        const label = eventType.replace(/_/g, ' ');
+        errorDetail = reason ? `${label}: ${reason}` : `Delivery failed (${label})`;
+      } else {
+        continue;
+      }
+
+      if (supabase) {
+        let matchedId: string | null = null;
+
+        // 1. Try matching by provider message-id (with or without angle brackets)
+        if (rawMsgId) {
+          const cleanId = rawMsgId.replace(/^<|>$/g, '');
+          const { data: byMsg } = await supabase
+            .from('participants')
+            .select('id')
+            .or(`ticket_provider_message_id.eq.${rawMsgId},ticket_provider_message_id.eq.<${cleanId}>,ticket_provider_message_id.eq.${cleanId}`)
+            .limit(1)
+            .maybeSingle();
+          if (byMsg) matchedId = byMsg.id;
+        }
+
+        // 2. Fallback: match most recently emailed participant with this email address
+        if (!matchedId && rawEmail) {
+          const { data: byEmail } = await supabase
+            .from('participants')
+            .select('id')
+            .eq('email', rawEmail)
+            .order('ticket_sent_at', { ascending: false, nullsFirst: false })
+            .limit(1)
+            .maybeSingle();
+          if (byEmail) matchedId = byEmail.id;
+        }
+
+        if (matchedId) {
+          await supabase
+            .from('participants')
+            .update({
+              ticket_email_status: targetStatus,
+              ticket_last_error: errorDetail,
+              updated_at: now
+            })
+            .eq('id', matchedId);
+          processed++;
+        }
+      }
+
+      // Also sync in-memory store if present
+      const memMatch = memoryStore.participants.find(p => {
+        if (rawMsgId && p.ticket_provider_message_id) {
+          const a = p.ticket_provider_message_id.replace(/^<|>$/g, '');
+          const b = rawMsgId.replace(/^<|>$/g, '');
+          if (a === b) return true;
+        }
+        return rawEmail && p.email.toLowerCase() === rawEmail;
+      });
+      if (memMatch) {
+        memMatch.ticket_email_status = targetStatus;
+        memMatch.ticket_last_error = errorDetail || undefined;
+        memMatch.updated_at = now;
+        if (!supabase) processed++;
+      }
+    }
+
+    return { processed };
+  }
+
+  /**
    * ATOMIC CHECK-IN
    * Executes atomic conditional verification & check-in
    */
