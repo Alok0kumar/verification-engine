@@ -140,7 +140,7 @@ app.post('/api/events/:eventId/participants', authenticateToken, requireAdmin, a
 app.post('/api/events/:eventId/participants/import', authenticateToken, requireAdmin, async (req, res) => {
   const importSchema = z.object({
     participants: z.array(z.object({
-      registration_id: z.string().min(1),
+      registration_id: z.string().optional(),
       name: z.string().min(1),
       email: z.string().email(),
       phone: z.string().optional(),

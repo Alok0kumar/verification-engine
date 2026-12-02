@@ -110,6 +110,19 @@ export const ParticipantsView: React.FC = () => {
     }
   };
 
+  // Handle .csv file selection
+  const handleCsvFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = (evt) => {
+      const content = String(evt.target?.result || '');
+      setCsvText(content);
+      setImportPreview(null);
+    };
+    reader.readAsText(file);
+  };
+
   // Parse CSV text and preview
   const handlePreviewCsv = () => {
     const lines = csvText.trim().split('\n');
@@ -125,39 +138,56 @@ export const ParticipantsView: React.FC = () => {
     const collegeIdx = header.indexOf('college');
     const phoneIdx = header.indexOf('phone');
 
-    if (regIdx === -1 || nameIdx === -1 || emailIdx === -1) {
-      alert('CSV header must contain at least: registration_id, name, email');
+    if (nameIdx === -1 || emailIdx === -1) {
+      alert('CSV header must contain at least: name, email (registration_id is auto-generated if omitted)');
       return;
     }
 
     const valid: any[] = [];
     const invalid: any[] = [];
     const seenRegIds = new Set<string>();
+    const seenEmails = new Set<string>();
     const duplicates: any[] = [];
 
     const existingRegMap = new Set(participants.map(p => p.registration_id.toLowerCase()));
+    const existingEmailMap = new Set(participants.map(p => p.email.toLowerCase()));
+    let seq = participants.length + 1;
 
     for (let i = 1; i < lines.length; i++) {
       const line = lines[i].trim();
       if (!line) continue;
       const cols = line.split(',').map(c => c.trim());
-      const regId = cols[regIdx] || '';
+      let regId = regIdx !== -1 ? (cols[regIdx] || '') : '';
       const name = cols[nameIdx] || '';
       const email = cols[emailIdx] || '';
       const college = collegeIdx !== -1 ? cols[collegeIdx] : '';
       const phone = phoneIdx !== -1 ? cols[phoneIdx] : '';
 
-      if (!regId || !name || !email.includes('@')) {
-        invalid.push({ line: i + 1, data: line, reason: 'Invalid or missing fields' });
+      if (!name || !email.includes('@')) {
+        invalid.push({ line: i + 1, data: line, reason: 'Invalid or missing name/email' });
         continue;
       }
 
-      if (seenRegIds.has(regId.toLowerCase()) || existingRegMap.has(regId.toLowerCase())) {
+      const emailLower = email.toLowerCase();
+      if (seenEmails.has(emailLower) || existingEmailMap.has(emailLower)) {
+        duplicates.push({ line: i + 1, regId: regId || email, name });
+        continue;
+      }
+
+      if (!regId) {
+        regId = `REG${String(seq).padStart(5, '0')}`;
+        while (seenRegIds.has(regId.toLowerCase()) || existingRegMap.has(regId.toLowerCase())) {
+          seq++;
+          regId = `REG${String(seq).padStart(5, '0')}`;
+        }
+        seq++;
+      } else if (seenRegIds.has(regId.toLowerCase()) || existingRegMap.has(regId.toLowerCase())) {
         duplicates.push({ line: i + 1, regId, name });
         continue;
       }
 
       seenRegIds.add(regId.toLowerCase());
+      seenEmails.add(emailLower);
       valid.push({ registration_id: regId, name, email, college, phone });
     }
 
@@ -388,14 +418,29 @@ export const ParticipantsView: React.FC = () => {
         <div className="fixed inset-0 bg-slate-900/40 backdrop-blur-sm z-50 flex items-center justify-center p-4">
           <div className="bg-white border border-slate-200 rounded-xl p-6 sm:p-8 max-w-2xl w-full shadow-modal max-h-[90vh] overflow-y-auto">
             <h3 className="text-lg font-bold text-slate-900 mb-1">Import Participants (CSV)</h3>
-            <p className="text-xs text-slate-600 mb-4">
-              Paste your CSV data below. Must include headers: <code className="text-red-600 font-semibold">registration_id, name, email, college, phone</code>.
+            <p className="text-xs text-slate-600 mb-3">
+              Upload a <code className="font-semibold">.csv</code> file or paste CSV data below. Required headers:{' '}
+              <code className="text-red-600 font-semibold">name, email</code>{' '}
+              <span className="text-slate-500">(optional: <code>college, phone</code> — Registration IDs are auto-generated as <code>REG00001</code>, <code>REG00002</code>...)</span>.
             </p>
+
+            <div className="mb-3">
+              <label className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold cursor-pointer border border-slate-300 transition-colors">
+                <Upload className="w-3.5 h-3.5" />
+                <span>Choose .csv File</span>
+                <input
+                  type="file"
+                  accept=".csv,text/csv"
+                  onChange={handleCsvFileUpload}
+                  className="hidden"
+                />
+              </label>
+            </div>
 
             <textarea
               value={csvText}
               onChange={(e) => setCsvText(e.target.value)}
-              placeholder={`registration_id,name,email,college,phone\nECELL-2026-101,Dev Sharma,dev@example.com,NIET,+919999988888\nECELL-2026-102,Priya Singh,priya@example.com,IIT Delhi,+918888877777`}
+              placeholder={`name,email,phone,college\nDev Sharma,dev@example.com,+919999988888,NIET Greater Noida\nPriya Singh,priya@example.com,+918888877777,IIT Delhi`}
               className="w-full h-36 bg-slate-50 border border-slate-300 rounded-lg p-3 font-mono text-xs text-slate-900 focus:outline-none focus:border-red-600 focus:ring-1 focus:ring-red-600 mb-4"
             />
 

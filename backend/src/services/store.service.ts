@@ -439,28 +439,44 @@ export class StoreService {
    */
   static async importParticipants(
     eventId: string, 
-    records: Array<{ registration_id: string; name: string; email: string; phone?: string; college?: string }>
+    records: Array<{ registration_id?: string; name: string; email: string; phone?: string; college?: string }>
   ) {
     const existing = await this.getParticipants(eventId);
     const existingRegMap = new Set(existing.map(p => p.registration_id.toLowerCase()));
+    const existingEmailMap = new Set(existing.map(p => p.email.toLowerCase()));
 
     const validRows: ParticipantRecord[] = [];
     const duplicates: string[] = [];
     const invalid: Array<{ row: any; reason: string }> = [];
+    let seq = existing.length + 1;
 
     for (const row of records) {
-      if (!row.registration_id || !row.name || !row.email) {
-        invalid.push({ row, reason: 'Missing registration_id, name, or email' });
+      if (!row.name || !row.email) {
+        invalid.push({ row, reason: 'Missing name or email' });
         continue;
       }
 
-      const regIdClean = row.registration_id.trim();
-      if (existingRegMap.has(regIdClean.toLowerCase())) {
+      const emailClean = row.email.trim().toLowerCase();
+      if (existingEmailMap.has(emailClean)) {
+        duplicates.push(row.registration_id?.trim() || emailClean);
+        continue;
+      }
+
+      let regIdClean = row.registration_id?.trim();
+      if (!regIdClean) {
+        regIdClean = `REG${String(seq).padStart(5, '0')}`;
+        while (existingRegMap.has(regIdClean.toLowerCase())) {
+          seq++;
+          regIdClean = `REG${String(seq).padStart(5, '0')}`;
+        }
+        seq++;
+      } else if (existingRegMap.has(regIdClean.toLowerCase())) {
         duplicates.push(regIdClean);
         continue;
       }
 
       existingRegMap.add(regIdClean.toLowerCase());
+      existingEmailMap.add(emailClean);
 
       const rawToken = generateTicketToken(eventId, regIdClean);
       const tokenHash = hashTicketToken(rawToken);
