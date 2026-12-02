@@ -123,23 +123,50 @@ export const ParticipantsView: React.FC = () => {
     reader.readAsText(file);
   };
 
+  // Parse a single CSV line respecting quoted fields
+  const parseCsvLine = (line: string): string[] => {
+    const result: string[] = [];
+    let current = '';
+    let inQuotes = false;
+    for (let i = 0; i < line.length; i++) {
+      const ch = line[i];
+      if (ch === '"') {
+        if (inQuotes && line[i + 1] === '"') {
+          current += '"';
+          i++;
+        } else {
+          inQuotes = !inQuotes;
+        }
+      } else if (ch === ',' && !inQuotes) {
+        result.push(current.trim());
+        current = '';
+      } else {
+        current += ch;
+      }
+    }
+    result.push(current.trim());
+    return result;
+  };
+
   // Parse CSV text and preview
   const handlePreviewCsv = () => {
-    const lines = csvText.trim().split('\n');
+    const lines = csvText.trim().split(/\r?\n/);
     if (lines.length < 2) {
       alert('CSV must contain a header line and at least one data row.');
       return;
     }
 
-    const header = lines[0].split(',').map(h => h.trim().toLowerCase());
-    const regIdx = header.indexOf('registration_id');
-    const nameIdx = header.indexOf('name');
-    const emailIdx = header.indexOf('email');
-    const collegeIdx = header.indexOf('college');
-    const phoneIdx = header.indexOf('phone');
+    const header = parseCsvLine(lines[0]).map(h => h.toLowerCase());
+    const findCol = (aliases: string[]) => header.findIndex(h => aliases.includes(h));
+
+    const regIdx = findCol(['registration_id', 'reg_id', 'reg id']);
+    const nameIdx = findCol(['name', 'full name', 'participant name']);
+    const emailIdx = findCol(['email', 'email address', 'e-mail']);
+    const collegeIdx = findCol(['college', 'institute', 'institution', 'organization']);
+    const phoneIdx = findCol(['phone', 'mobile no', 'mobile', 'phone number', 'contact']);
 
     if (nameIdx === -1 || emailIdx === -1) {
-      alert('CSV header must contain at least: name, email (registration_id is auto-generated if omitted)');
+      alert('CSV header must contain at least: Name, Email (Registration ID is auto-generated if omitted)');
       return;
     }
 
@@ -156,12 +183,12 @@ export const ParticipantsView: React.FC = () => {
     for (let i = 1; i < lines.length; i++) {
       const line = lines[i].trim();
       if (!line) continue;
-      const cols = line.split(',').map(c => c.trim());
+      const cols = parseCsvLine(line);
       let regId = regIdx !== -1 ? (cols[regIdx] || '') : '';
       const name = cols[nameIdx] || '';
       const email = cols[emailIdx] || '';
-      const college = collegeIdx !== -1 ? cols[collegeIdx] : '';
-      const phone = phoneIdx !== -1 ? cols[phoneIdx] : '';
+      const college = collegeIdx !== -1 ? (cols[collegeIdx] || '') : '';
+      const phone = phoneIdx !== -1 ? (cols[phoneIdx] || '') : '';
 
       if (!name || !email.includes('@')) {
         invalid.push({ line: i + 1, data: line, reason: 'Invalid or missing name/email' });
