@@ -71,47 +71,33 @@ export async function sendTicketEmail(options: SendTicketEmailOptions): Promise<
   } catch (e) {}
   const safeDate = escapeHtml(formattedDate);
 
-  const subject = `Your Entry Ticket for ${options.eventName} - [${options.registrationId}]`;
-  const html = `
-        <div style="background-color: #040406; color: #ffffff; padding: 32px 20px; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;">
-          <div style="max-width: 540px; margin: 0 auto; background: #0e0e14; border: 1px solid #ff1f3d33; border-radius: 16px; padding: 32px; box-shadow: 0 10px 30px rgba(0,0,0,0.8);">
-            
-            <div style="border-bottom: 2px solid #ff1f3d; padding-bottom: 16px; margin-bottom: 24px;">
-              <h2 style="color: #ff1f3d; margin: 0; font-size: 22px; letter-spacing: 1px;">NIET E-CELL</h2>
-              <p style="color: #a1a1aa; font-size: 13px; margin: 4px 0 0 0;">Official Event Verification Engine</p>
-            </div>
-
-            <h1 style="color: #ffffff; font-size: 20px; margin: 0 0 16px 0;">Hello ${safeName},</h1>
-            <p style="color: #d4d4d8; font-size: 15px; line-height: 1.6; margin: 0 0 20px 0;">
-              Your registration for <strong>${safeEvent}</strong> is confirmed! Your official entry ticket with unique gate verification QR code is attached to this email.
-            </p>
-
-            <div style="background-color: #171720; border-radius: 12px; padding: 18px; margin-bottom: 24px; border: 1px solid #272736;">
-              <p style="margin: 0 0 8px 0; font-size: 13px; color: #ff1f3d; font-weight: bold;">EVENT DETAILS</p>
-              <p style="margin: 0 0 6px 0; font-size: 14px; color: #f4f4f5;"><strong>Registration ID:</strong> ${safeRegId}</p>
-              <p style="margin: 0 0 6px 0; font-size: 14px; color: #f4f4f5;"><strong>Date & Time:</strong> ${safeDate}</p>
-              <p style="margin: 0; font-size: 14px; color: #f4f4f5;"><strong>Venue:</strong> ${safeVenue}</p>
-            </div>
-
-            <div style="background: #2a0b10; border: 1px solid #ff1f3d; border-radius: 10px; padding: 14px; margin-bottom: 24px;">
-              <p style="color: #ff8595; font-size: 13px; margin: 0; line-height: 1.5;">
-                ⚡ <strong>Important Entry Instructions:</strong> Please keep the attached PDF handy or have the QR code ready on your phone when arriving at the entry desk.
-              </p>
-            </div>
-
-            <p style="color: #71717a; font-size: 12px; margin: 24px 0 0 0; text-align: center; border-top: 1px solid #262630; padding-top: 16px;">
-              Powered by NIET E-CELL Verification Engine &copy; ${new Date().getFullYear()}
-            </p>
-          </div>
-        </div>
-      `;
+  const subject = `Your Entry Pass for ${options.eventName} - [${options.registrationId}]`;
+  const textBody = [
+    `Hello ${options.participantName},`,
+    ``,
+    `Your official entry gate pass for ${options.eventName} (${options.registrationId}) is attached as a PDF.`,
+    ``,
+    `Date & Time: ${formattedDate}`,
+    `Venue: ${options.venue}`,
+    ``,
+    `Please keep the attached PDF pass ready at the verification gate. Entry is on a first-come, first-served basis.`,
+    ``,
+    `Best regards,`,
+    `E-Cell NIET`
+  ].join('\n');
 
   // 1. Prefer Brevo HTTPS API (works on Railway & all cloud hosts where SMTP ports are blocked)
   if (env.BREVO_API_KEY) {
     try {
-      const fromMatch = env.EMAIL_FROM.match(/^(?:"?([^"<]*)"?\s*)?<?([^<>]+@[^<>]+)>?$/);
-      const senderName = (fromMatch?.[1] || '').trim() || 'E-Cell NIET';
-      const senderEmail = (fromMatch?.[2] || env.EMAIL_FROM).trim();
+      let senderName = 'E-Cell NIET';
+      let senderEmail = env.EMAIL_FROM.trim();
+      const angleStart = senderEmail.indexOf('<');
+      const angleEnd = senderEmail.indexOf('>');
+      if (angleStart !== -1 && angleEnd > angleStart) {
+        const parsedName = senderEmail.slice(0, angleStart).replace(/^"|"$/g, '').trim();
+        if (parsedName) senderName = parsedName;
+        senderEmail = senderEmail.slice(angleStart + 1, angleEnd).trim();
+      }
 
       const resp = await fetch('https://api.brevo.com/v3/smtp/email', {
         method: 'POST',
@@ -124,7 +110,7 @@ export async function sendTicketEmail(options: SendTicketEmailOptions): Promise<
           sender: { name: senderName, email: senderEmail },
           to: [{ email: options.toEmail, name: options.participantName }],
           subject,
-          htmlContent: html,
+          textContent: textBody,
           attachment: [
             {
               name: `Ticket-${options.registrationId}.pdf`,
@@ -161,7 +147,7 @@ export async function sendTicketEmail(options: SendTicketEmailOptions): Promise<
         from: env.EMAIL_FROM || `E-Cell NIET <${env.SMTP_USER}>`,
         to: options.toEmail,
         subject,
-        html,
+        text: textBody,
         attachments: [
           {
             filename: `Ticket-${options.registrationId}.pdf`,
@@ -198,7 +184,7 @@ export async function sendTicketEmail(options: SendTicketEmailOptions): Promise<
       from: env.EMAIL_FROM,
       to: [options.toEmail],
       subject,
-      html,
+      text: textBody,
       attachments: [
         {
           filename: `Ticket-${options.registrationId}.pdf`,
