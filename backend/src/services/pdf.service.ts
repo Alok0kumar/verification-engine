@@ -148,7 +148,8 @@ export async function generateTicketPdf(details: TicketDetails): Promise<Buffer>
         day: 'numeric',
         year: 'numeric',
         hour: '2-digit',
-        minute: '2-digit'
+        minute: '2-digit',
+        timeZone: 'Asia/Kolkata'
       });
     }
   } catch (e) {}
