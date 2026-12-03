@@ -238,11 +238,14 @@ export const ParticipantsView: React.FC = () => {
     }
   };
 
+  const isEmailFailed = (p: Participant) =>
+    p.ticket_email_status === 'failed' || p.ticket_email_status === 'bounced';
+
   const filteredParticipants = participants.filter(p => {
     if (statusFilter === 'checked_in') return !!p.checked_in_at;
-    if (statusFilter === 'pending') return !p.checked_in_at;
-    if (statusFilter === 'email_failed') return p.ticket_email_status === 'failed';
-    return true;
+    if (statusFilter === 'pending') return !p.checked_in_at && !isEmailFailed(p);
+    if (statusFilter === 'email_failed') return isEmailFailed(p);
+    return !isEmailFailed(p);
   });
 
   return (
@@ -307,7 +310,7 @@ export const ParticipantsView: React.FC = () => {
               statusFilter === 'all' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600 hover:text-slate-900'
             }`}
           >
-            All ({participants.length})
+            All ({participants.filter(p => !isEmailFailed(p)).length})
           </button>
           <button
             onClick={() => setStatusFilter('checked_in')}
@@ -323,7 +326,7 @@ export const ParticipantsView: React.FC = () => {
               statusFilter === 'pending' ? 'bg-slate-700 text-white shadow-sm' : 'text-slate-600 hover:text-slate-900'
             }`}
           >
-            Pending ({participants.filter(p => !p.checked_in_at).length})
+            Pending ({participants.filter(p => !p.checked_in_at && !isEmailFailed(p)).length})
           </button>
           <button
             onClick={() => setStatusFilter('email_failed')}
@@ -331,7 +334,7 @@ export const ParticipantsView: React.FC = () => {
               statusFilter === 'email_failed' ? 'bg-red-600 text-white shadow-sm' : 'text-red-600 hover:text-red-700'
             }`}
           >
-            Email Failed ({participants.filter(p => p.ticket_email_status === 'failed').length})
+            Email Failed ({participants.filter(p => isEmailFailed(p)).length})
           </button>
         </div>
       </div>

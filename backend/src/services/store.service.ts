@@ -580,15 +580,14 @@ export class StoreService {
     const allParticipants = await this.getParticipants(eventId);
     const pending = allParticipants.filter(
       p => p.registration_status === 'confirmed' &&
-      p.ticket_email_status !== 'delivered' &&
-      p.ticket_email_status !== 'accepted'
+      p.ticket_email_status === 'pending'
     );
 
     if (pending.length === 0) {
       return {
         started: false,
         pendingCount: 0,
-        message: 'All confirmed participants have already received their pass.'
+        message: 'No pending participants to dispatch. Failed emails are skipped (use Retry on individual rows).'
       };
     }
 
@@ -697,8 +696,7 @@ export class StoreService {
 
     const pending = allParticipants.filter(
       p => p.registration_status === 'confirmed' &&
-      p.ticket_email_status !== 'delivered' &&
-      p.ticket_email_status !== 'accepted'
+      p.ticket_email_status === 'pending'
     );
 
     let sent = 0;
