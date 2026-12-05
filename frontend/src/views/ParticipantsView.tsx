@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
-import { Search, Download, Upload, CheckCircle2, Clock, UserPlus, AlertCircle, X, RotateCw } from 'lucide-react';
+import { Search, Download, Upload, CheckCircle2, Clock, UserPlus, AlertCircle, X, RotateCw, FileSpreadsheet } from 'lucide-react';
+import * as XLSX from 'xlsx';
 import { api, Participant } from '../lib/api';
 import { useEvent } from '../context/EventContext';
 
@@ -241,6 +242,35 @@ export const ParticipantsView: React.FC = () => {
   const isEmailFailed = (p: Participant) =>
     p.ticket_email_status === 'failed' || p.ticket_email_status === 'bounced';
 
+  const handleExportCheckedInExcel = () => {
+    const checkedInRows = participants.filter(p => !!p.checked_in_at);
+    if (checkedInRows.length === 0) {
+      alert('No checked-in participants to export yet.');
+      return;
+    }
+
+    const sheetData = checkedInRows.map(p => ({
+      Name: p.name || '',
+      Email: p.email || '',
+      College: p.college || '',
+      Phone: p.phone || ''
+    }));
+
+    const worksheet = XLSX.utils.json_to_sheet(sheetData);
+    worksheet['!cols'] = [
+      { wch: 24 }, // Name
+      { wch: 30 }, // Email
+      { wch: 28 }, // College
+      { wch: 16 }  // Phone
+    ];
+
+    const workbook = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(workbook, worksheet, 'Checked In');
+
+    const safeEventName = (selectedEvent?.name || 'Event').replace(/[^a-zA-Z0-9_-]+/g, '_');
+    XLSX.writeFile(workbook, `CheckedIn-${safeEventName}.xlsx`);
+  };
+
   const filteredParticipants = participants.filter(p => {
     if (statusFilter === 'checked_in') return !!p.checked_in_at;
     if (statusFilter === 'pending') return !p.checked_in_at && !isEmailFailed(p);
@@ -303,39 +333,54 @@ export const ParticipantsView: React.FC = () => {
           />
         </div>
 
-        <div className="flex bg-slate-100 p-1 rounded-lg border border-slate-200 self-start sm:self-auto">
-          <button
-            onClick={() => setStatusFilter('all')}
-            className={`px-3 py-1 rounded-md text-xs font-semibold transition-colors ${
-              statusFilter === 'all' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            All ({participants.filter(p => !isEmailFailed(p)).length})
-          </button>
-          <button
-            onClick={() => setStatusFilter('checked_in')}
-            className={`px-3 py-1 rounded-md text-xs font-semibold transition-colors ${
-              statusFilter === 'checked_in' ? 'bg-emerald-600 text-white shadow-sm' : 'text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            Checked In ({participants.filter(p => !!p.checked_in_at).length})
-          </button>
-          <button
-            onClick={() => setStatusFilter('pending')}
-            className={`px-3 py-1 rounded-md text-xs font-semibold transition-colors ${
-              statusFilter === 'pending' ? 'bg-slate-700 text-white shadow-sm' : 'text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            Pending ({participants.filter(p => !p.checked_in_at && !isEmailFailed(p)).length})
-          </button>
-          <button
-            onClick={() => setStatusFilter('email_failed')}
-            className={`px-3 py-1 rounded-md text-xs font-semibold transition-colors ${
-              statusFilter === 'email_failed' ? 'bg-red-600 text-white shadow-sm' : 'text-red-600 hover:text-red-700'
-            }`}
-          >
-            Email Failed ({participants.filter(p => isEmailFailed(p)).length})
-          </button>
+        <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
+          <div className="flex bg-slate-100 p-1 rounded-lg border border-slate-200">
+            <button
+              onClick={() => setStatusFilter('all')}
+              className={`px-3 py-1 rounded-md text-xs font-semibold transition-colors ${
+                statusFilter === 'all' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              All ({participants.filter(p => !isEmailFailed(p)).length})
+            </button>
+            <button
+              onClick={() => setStatusFilter('checked_in')}
+              className={`px-3 py-1 rounded-md text-xs font-semibold transition-colors ${
+                statusFilter === 'checked_in' ? 'bg-emerald-600 text-white shadow-sm' : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              Checked In ({participants.filter(p => !!p.checked_in_at).length})
+            </button>
+            <button
+              onClick={() => setStatusFilter('pending')}
+              className={`px-3 py-1 rounded-md text-xs font-semibold transition-colors ${
+                statusFilter === 'pending' ? 'bg-slate-700 text-white shadow-sm' : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              Pending ({participants.filter(p => !p.checked_in_at && !isEmailFailed(p)).length})
+            </button>
+            <button
+              onClick={() => setStatusFilter('email_failed')}
+              className={`px-3 py-1 rounded-md text-xs font-semibold transition-colors ${
+                statusFilter === 'email_failed' ? 'bg-red-600 text-white shadow-sm' : 'text-red-600 hover:text-red-700'
+              }`}
+            >
+              Email Failed ({participants.filter(p => isEmailFailed(p)).length})
+            </button>
+          </div>
+
+          {statusFilter === 'checked_in' && (
+            <button
+              type="button"
+              onClick={handleExportCheckedInExcel}
+              disabled={participants.filter(p => !!p.checked_in_at).length === 0}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-semibold transition-colors shadow-sm"
+              title="Download checked-in participants as Excel (.xlsx)"
+            >
+              <FileSpreadsheet className="w-3.5 h-3.5" />
+              <span>Download Excel</span>
+            </button>
+          )}
         </div>
       </div>
 
