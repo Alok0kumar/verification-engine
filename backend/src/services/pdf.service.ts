@@ -106,6 +106,30 @@ export interface TicketDetails {
   welcomeMessage?: string;
 }
 
+// Cache resolved asset paths and logo buffer at startup to avoid repeated disk I/O per ticket
+const possibleLogoPaths = [
+  path.join(process.cwd(), 'src', 'assets', 'ecell-logo.jpg'),
+  path.join(process.cwd(), 'backend', 'src', 'assets', 'ecell-logo.jpg'),
+  path.join(process.cwd(), 'dist', 'assets', 'ecell-logo.jpg'),
+  path.join(process.cwd(), '..', 'frontend', 'public', 'ecell-logo.jpg'),
+];
+const cachedLogoPath = possibleLogoPaths.find(p => fs.existsSync(p));
+const cachedLogoBuffer = cachedLogoPath ? fs.readFileSync(cachedLogoPath) : null;
+
+const findFontPath = (fileName: string) =>
+  [
+    path.join(process.cwd(), 'src', 'assets', 'fonts', fileName),
+    path.join(process.cwd(), 'backend', 'src', 'assets', 'fonts', fileName),
+    path.join(process.cwd(), 'dist', 'assets', 'fonts', fileName),
+  ].find(p => fs.existsSync(p));
+
+const jakartaRegularPath = findFontPath('PlusJakartaSans-Regular.ttf');
+const jakartaBoldPath = findFontPath('PlusJakartaSans-Bold.ttf');
+const jakartaExtraBoldPath = findFontPath('PlusJakartaSans-ExtraBold.ttf');
+const interRegularPath = findFontPath('Inter-Regular.ttf');
+const interSemiBoldPath = findFontPath('Inter-SemiBold.ttf');
+const interBoldPath = findFontPath('Inter-Bold.ttf');
+
 /**
  * Generates an official, beautifully designed E-CELL NIET PDF Ticket
  * matching the exact bright card theme with layered wave artwork,
@@ -113,29 +137,6 @@ export interface TicketDetails {
  */
 export async function generateTicketPdf(details: TicketDetails): Promise<Buffer> {
   const qrBuffer = await generateQRCodeBuffer(details.token);
-
-  // Check for official logo asset
-  const possibleLogoPaths = [
-    path.join(process.cwd(), 'src', 'assets', 'ecell-logo.jpg'),
-    path.join(process.cwd(), 'backend', 'src', 'assets', 'ecell-logo.jpg'),
-    path.join(process.cwd(), 'dist', 'assets', 'ecell-logo.jpg'),
-    path.join(process.cwd(), '..', 'frontend', 'public', 'ecell-logo.jpg'),
-  ];
-  const logoPath = possibleLogoPaths.find(p => fs.existsSync(p));
-
-  const findFontPath = (fileName: string) =>
-    [
-      path.join(process.cwd(), 'src', 'assets', 'fonts', fileName),
-      path.join(process.cwd(), 'backend', 'src', 'assets', 'fonts', fileName),
-      path.join(process.cwd(), 'dist', 'assets', 'fonts', fileName),
-    ].find(p => fs.existsSync(p));
-
-  const jakartaRegularPath = findFontPath('PlusJakartaSans-Regular.ttf');
-  const jakartaBoldPath = findFontPath('PlusJakartaSans-Bold.ttf');
-  const jakartaExtraBoldPath = findFontPath('PlusJakartaSans-ExtraBold.ttf');
-  const interRegularPath = findFontPath('Inter-Regular.ttf');
-  const interSemiBoldPath = findFontPath('Inter-SemiBold.ttf');
-  const interBoldPath = findFontPath('Inter-Bold.ttf');
 
   // Format date and time
   let formattedDate = details.eventDate;
@@ -304,9 +305,9 @@ export async function generateTicketPdf(details: TicketDetails): Promise<Buffer>
        .text('OFFICIAL EVENT ACCESS PASS', 38, 47, { characterSpacing: 1.2 });
 
     // TOP RIGHT LOGO
-    if (logoPath) {
+    if (cachedLogoBuffer) {
       try {
-        doc.image(logoPath, 362, 18, { width: 44, height: 48, fit: [44, 48] });
+        doc.image(cachedLogoBuffer, 362, 18, { width: 44, height: 48, fit: [44, 48] });
       } catch (e) {
         console.warn('Could not render logo in PDF, continuing with text branding');
       }

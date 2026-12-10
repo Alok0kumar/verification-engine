@@ -1295,7 +1295,10 @@ export class StoreService {
   static async getAttendanceStats(eventId: string) {
     const supabase = getSupabase();
     if (supabase) {
-      const { data: dbParticipants } = await supabase.from('participants').select('*').eq('event_id', eventId);
+      const { data: dbParticipants } = await supabase
+        .from('participants')
+        .select('checked_in_at, ticket_email_status')
+        .eq('event_id', eventId);
       if (dbParticipants) {
         const totalRegistered = dbParticipants.length;
         const checkedIn = dbParticipants.filter(p => !!p.checked_in_at).length;

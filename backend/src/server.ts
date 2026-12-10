@@ -1,5 +1,6 @@
 import express, { Request, Response, NextFunction } from 'express';
 import cors from 'cors';
+import compression from 'compression';
 import { z } from 'zod';
 import { env } from './config/env.js';
 import { StoreService } from './services/store.service.js';
@@ -10,11 +11,22 @@ import { authenticateToken, requireAdmin, requireStaff, optionalAuthenticateToke
 const app = express();
 
 // Middlewares
+const allowedOrigins = env.FRONTEND_URL
+  .split(',')
+  .map((origin) => origin.trim().replace(/\/+$/, ''))
+  .filter(Boolean);
+
+const useRestrictedCors =
+  env.NODE_ENV === 'production' &&
+  allowedOrigins.length > 0 &&
+  !allowedOrigins.every((origin) => origin.startsWith('http://localhost'));
+
 app.use(cors({
-  origin: '*', // Allow frontend domain
+  origin: useRestrictedCors ? allowedOrigins : '*',
   methods: ['GET', 'POST', 'PATCH', 'DELETE', 'OPTIONS'],
   allowedHeaders: ['Content-Type', 'Authorization', 'x-demo-role']
 }));
+app.use(compression());
 app.use(express.json({ limit: '10mb' }));
 
 // Health Check
